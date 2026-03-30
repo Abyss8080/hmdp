@@ -1,8 +1,8 @@
 package com.hmdp.service.impl;
 
-import cn.hutool.core.bean.BeanUtil;
-import cn.hutool.json.JSON;
 import cn.hutool.json.JSONUtil;
+import com.hmdp.entity.LocalMessage;
+import com.hmdp.mapper.LocalMessageMapper;
 import lombok.extern.slf4j.Slf4j;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -14,8 +14,7 @@ import com.hmdp.service.IVoucherOrderService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RedisIDWorker;
 import com.hmdp.utils.UserHolder;
-import org.redisson.api.RLock;
-import org.redisson.api.RedissonClient;
+import org.springframework.beans.BeanUtils;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -23,7 +22,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.concurrent.ListenableFuture;
 
-import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -51,43 +49,20 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
-    @Resource
-    private RedissonClient redissonClient;
-
-    private IVoucherOrderService proxy;
-
     @Value("${hmdp.kafka.seckill-topic}")
     private String seckillTopic;
 
     @Resource
     private KafkaTemplate<String, String> kafkaTemplate;
 
+    @Resource
+    private LocalMessageMapper localMessageMapper;
+
     private static final DefaultRedisScript<Long> SECKILL_SCRIPT;
     static{
         SECKILL_SCRIPT = new DefaultRedisScript<>();
         SECKILL_SCRIPT.setLocation(new ClassPathResource("seckill_kafka.lua"));
         SECKILL_SCRIPT.setResultType(Long.class);
-    }
-
-    @PostConstruct // 在该类初始化后就马上执行
-    private void init(){
-        // 已切换到 Kafka 消费订单：不再启动本地线程池/Redis Stream 消费组
-    }
-
-    private void handleVoucherOrder(VoucherOrder voucherOrder) {
-        Long userId = voucherOrder.getUserId();
-        RLock lock = redissonClient.getLock("seckill:order:" + userId);
-        boolean isLock = lock.tryLock();
-        if(!isLock){
-            // 获取锁失败，重试或者返回错误：选择返回错误
-            log.error("请勿重复下单！");
-            return;
-        }
-        try {
-            proxy.createVoucherOrder(voucherOrder);
-        }finally {
-            lock.unlock();
-        }
     }
 
     /**
@@ -145,18 +120,24 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         voucherOrder.setUserId(userId); // 用户ID
         voucherOrder.setVoucherId(voucherId); // 优惠券ID
         String message = JSONUtil.toJsonStr(voucherOrder);
-        ListenableFuture<SendResult<String, String>> future = kafkaTemplate.send(
-            seckillTopic, 
-            userId.toString(), 
-            message
-        );
-        future.addCallback(result -> {
-            log.info("kafka 消息发送成功 topic={}, data={}", seckillTopic, voucherOrder.toString());
-        }, ex -> {
-            log.error("kafka 消息发送失败 topic={}, data={}, error={}", seckillTopic, voucherOrder.toString(), ex);
-        });
 
-        log.info("kafka 消息发送完成");
+        try {
+            ListenableFuture<SendResult<String, String>> future = kafkaTemplate.send(
+                seckillTopic,
+                userId.toString(),
+                message
+            );
+            // 阻塞等待发送结果（asks=all），确保不丢单,3次重试在get内部实现
+            future.get();
+            log.info("kafka 消息发送成功 message={}", message);
+        } catch (Exception e) {
+            log.error("kafka 消息发送失败 message={}", message,e);
+            LocalMessage msg = new LocalMessage();
+            BeanUtils.copyProperties(voucherOrder,msg);
+            msg.setStatus(0); // 0=未发送
+            localMessageMapper.insert(msg);
+            log.error("kafka 消息已保存至本地消息表 message={}", message,e);
+        }
         return Result.ok(orderId);
     }
 
@@ -167,8 +148,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long userId = voucherOrder.getUserId();
 
         // 幂等：如果订单主键已存在，直接返回
-        long orderExist = query().eq("id", orderId).count();
-        if (orderExist > 0) {
+        if (getById(orderId) != null) {
+            log.info("订单已存在，跳过重复创建orderId:{}", orderId);
             return;
         }
 
@@ -176,6 +157,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         Long count = query().eq("voucher_id", voucherId).eq("user_id", userId).count();
         if (count > 0) {
             // 该用户已经下过至少1单
+            log.info("用户已下单，跳过userId:{}", userId);
             return;
         }
 
@@ -187,10 +169,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 .update();
         if (!success) {
             // 更新未成功：避免在失败时仍创建订单
-            log.error("秒杀优惠券失败！");
-            return;
+            log.error("秒杀优惠券失败！voucherId:{}", voucherId);
+            throw new RuntimeException("库存扣减失败");
         }
-
         save(voucherOrder);
+        log.info("订单创建成功 orderId:{}",orderId);
     }
 }

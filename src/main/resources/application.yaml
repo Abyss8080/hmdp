@@ -21,17 +21,33 @@ spring:
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
-    consumer:
-      group-id: seckill-order-consumer-group
-      auto-offset-reset: latest
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    bootstrap-servers: 127.0.0.1:9092,127.0.0.1:9093,127.0.0.1:9094
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      retries: 3
+      acks: all          # 确保消息落盘
+      properties:
+        delivery.timeout.ms: 120000
+        request.timeout.ms: 30000
+        linger.ms: 5
+        batch.size: 16384
+        partitioner.class: org.apache.kafka.clients.producer.RounRobinPatitioner
+    consumer:
+      group-id: seckill-order-consumer-group
+      auto-offset-reset: earliest
+      max-poll-records: 1  # 每次拉取最多1条，控制消费速度
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      properties:
+        fetch.min.bytes: 1
+        fetch.max.wait.ms: 500
     listener:
       missing-topics-fatal: false
+      ack-mode: manual      # 手动确认，消费成功后再提交offset
+      type: single
+      concurrency: 3
 mybatis-plus:
   type-aliases-package: com.hmdp.entity # 别名扫描包
 logging:
