@@ -4,11 +4,14 @@
 --- DateTime: 2026/3/6 15:54
 ---
 --- 参数：优惠券信息key(prefix1+voucherId)、用户Id、订单信息key(prefix2+voucherId)
-local voucherKey = KEYS[1]
-local userId = ARGV[1]
+local voucherId = ARGV[1]
+local userId = ARGV[2]
+
+local stockKey = "seckill:stock:"..voucherId
+local orderKey = "seckill:order:"..voucherId
 
 ---库存是否充足
-if(tonumber(redis.call("get",voucherKey)) <= 0) then
+if(tonumber(redis.call("get",stockKey)) <= 0) then
     return 1
 end
 ---用户是否下过单
@@ -16,5 +19,5 @@ if(redis.call("sismember",orderKey,userId) == 1) then
     return 2
 end
 ---库存充足且未下单
-redis.call("incrby",voucherKey,-1)
+redis.call("incrby",stockKey,-1)
 return 0

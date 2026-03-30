@@ -6,7 +6,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 @Data
-@TableName("local_message")
+@TableName("kafka_local_message")
 public class LocalMessage {
     private Long id;          // 订单ID（全局唯一）
     private Long userId;

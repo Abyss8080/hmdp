@@ -1,6 +1,7 @@
 package com.hmdp.controller;
 
 
+import com.hmdp.annotation.FlowControl;
 import com.hmdp.dto.Result;
 import com.hmdp.service.IVoucherOrderService;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +35,13 @@ public class VoucherOrderController {
      * @param voucherId
      * @return
      */
+    @FlowControl(
+            key = "flowcontrol:seckill:",
+            window = 1,
+            limit = 100,
+            message = "秒杀活动太火爆，请稍后再试",
+            type = FlowControl.LimitType.METHOD
+    )
     @PostMapping("seckill/{id}")
     public Result seckillVoucher(@PathVariable("id") Long voucherId) {
         return voucherOrderService.seckillVouncher(voucherId);
