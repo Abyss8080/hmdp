@@ -29,26 +29,28 @@ public class BlogController {
 
     @Resource
     private IBlogService blogService;
-    @Resource
-    private IUserService userService;
 
+    /**
+     * 实现feed流
+     * @param blog
+     * @return
+     */
     @PostMapping
     public Result saveBlog(@RequestBody Blog blog) {
-        // 获取登录用户
-        UserDTO user = UserHolder.getUser();
-        blog.setUserId(user.getId());
-        // 保存探店博文
-        blogService.save(blog);
-        // 返回id
-        return Result.ok(blog.getId());
+        return blogService.saveBlog(blog);
     }
 
+    /**
+     * 点赞blog：id。
+     * 业务需求：一人一赞,再点取消点赞。点赞按钮高亮（前端判断blog的isLike属性）
+     * 业务逻辑：redis记录点赞的用户id，redis数据类型要求：一对多且多各自不重复-->set
+     * 1.从redis的set结合中判断是否点赞过，是，取消点赞（点赞数-1）；否，点赞（点赞数+1）
+     * @param id
+     * @return
+     */
     @PutMapping("/like/{id}")
     public Result likeBlog(@PathVariable("id") Long id) {
-        // 修改点赞数量
-        blogService.update()
-                .setSql("liked = liked + 1").eq("id", id).update();
-        return Result.ok();
+        return blogService.likeBlog(id);
     }
 
     @GetMapping("/of/me")
@@ -65,19 +67,36 @@ public class BlogController {
 
     @GetMapping("/hot")
     public Result queryHotBlog(@RequestParam(value = "current", defaultValue = "1") Integer current) {
-        // 根据用户查询
-        Page<Blog> page = blogService.query()
-                .orderByDesc("liked")
-                .page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
-        // 获取当前页数据
-        List<Blog> records = page.getRecords();
-        // 查询用户
-        records.forEach(blog ->{
-            Long userId = blog.getUserId();
-            User user = userService.getById(userId);
-            blog.setName(user.getNickName());
-            blog.setIcon(user.getIcon());
-        });
-        return Result.ok(records);
+        return blogService.queryHotBlog(current);
+    }
+
+    @GetMapping("/{id}")
+    public Result queryBlogById(@PathVariable("id") Long id) {
+        return blogService.queryBlogById(id);
+    }
+
+    @GetMapping("/likes/{id}")
+    public Result queryLikes(@PathVariable("id") Long id) {
+        return blogService.queryLikes(id);
+    }
+
+    /**
+     * 查看用户发布的博客信息
+     */
+    @GetMapping("/of/user")
+    public Result queryBlogsByUserId(
+            @RequestParam(value="current",defaultValue = "1") Integer current,
+            @RequestParam("id") Long id
+    ){
+        Page<Blog> userBlogsPage = blogService.query().eq("user_id", id).page(new Page<>(current, SystemConstants.MAX_PAGE_SIZE));
+        return Result.ok(userBlogsPage);
+    }
+
+    /**
+     * 查看推送笔记
+     */
+    @GetMapping("/of/follow")
+    public Result queryFeedBlogs(@RequestParam("lastId") Long max, @RequestParam(value = "offset",defaultValue = "0") Integer offset){
+        return blogService.queryFeedBlogs(max,offset);
     }
 }

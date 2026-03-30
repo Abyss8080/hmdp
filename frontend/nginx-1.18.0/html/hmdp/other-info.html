@@ -53,7 +53,8 @@
     <el-tabs v-model="activeName" @tab-click="handleClick">
       <el-tab-pane label="笔记" name="1">
         <div v-for="b in blogs" :key="b.id" class="blog-item">
-          <div class="blog-img"><img :src="b.images.split(',')[0]" alt=""></div>
+<!--          <div class="blog-img"><img :src="b.images.split(',')[0]" alt=""></div>-->
+          <div class="blog-img"><img :src="b.images?.split(',')[0] || '/imgs/default.png'" alt=""></div>
           <div class="blog-info">
             <div class="blog-title" v-html="b.title"></div>
             <div class="blog-liked"><img src="/imgs/thumbup.png" alt=""> {{b.liked}}</div>
@@ -107,7 +108,10 @@
         axios.get("/blog/of/user", {
             params: {id: this.user.id, current: 1}
           })
-          .then(({data}) => this.blogs = data)
+                .then(({data}) => {
+                  // 判空处理，避免 data.data 为 undefined
+                  this.blogs = data.records || [];
+                })
           .catch(this.$message.error)
       },
       queryLoginUser() {

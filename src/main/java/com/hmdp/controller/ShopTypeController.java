@@ -25,10 +25,18 @@ public class ShopTypeController {
     @Resource
     private IShopTypeService typeService;
 
+    /**
+     * 修改为缓存redis
+     * @return
+     */
     @GetMapping("list")
     public Result queryTypeList() {
-        List<ShopType> typeList = typeService
-                .query().orderByAsc("sort").list();
+//        List<ShopType> typeList = typeService
+//                .query().orderByAsc("sort").list();
+        List<ShopType> typeList = typeService.queryForTypeList();
+        if(typeList==null){
+            return Result.fail("商铺类型为空！");
+        }
         return Result.ok(typeList);
     }
 }

@@ -3044,3 +3044,19 @@
 2022/10/08 16:08:49 [error] 5100#10216: *45 upstream timed out (10060: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond) while reading response header from upstream, client: 127.0.0.1, server: localhost, request: "GET /api/shop/1 HTTP/1.1", upstream: "http://127.0.0.1:8081/shop/1", host: "localhost:8080"
 2022/10/08 18:21:14 [error] 5100#10216: *77 upstream timed out (10060: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond) while reading response header from upstream, client: 127.0.0.1, server: localhost, request: "GET /api/shop/0 HTTP/1.1", upstream: "http://127.0.0.1:8081/shop/0", host: "localhost:8080"
 2022/10/08 19:44:04 [error] 5100#10216: *123 CreateFile() "C:\JetBrainsProjects\WebStormProjects\nginx-1.18.0/html/hmdp/js/axios.min.map" failed (2: The system cannot find the file specified), client: 127.0.0.1, server: localhost, request: "GET /js/axios.min.map HTTP/1.1", host: "localhost:8080"
+2026/03/01 17:17:19 [emerg] 7240#4332: CreateDirectory() "D:\Code-Java\hmdp\frontend\nginx-1.18.0/temp/client_body_temp" failed (3: The system cannot find the path specified)
+2026/03/01 17:30:20 [emerg] 1428#304: CreateDirectory() "D:\Code-Java\hmdp\frontend\nginx-1.18.0/temp/client_body_temp" failed (3: The system cannot find the path specified)
+2026/03/01 17:30:22 [emerg] 10960#20788: CreateDirectory() "D:\Code-Java\hmdp\frontend\nginx-1.18.0/temp/client_body_temp" failed (3: The system cannot find the path specified)
+2026/03/01 17:32:04 [emerg] 19584#19656: CreateDirectory() "D:\Code-Java\hmdp\frontend\nginx-1.18.0/temp/client_body_temp" failed (3: The system cannot find the path specified)
+2026/03/01 17:33:36 [emerg] 16788#13156: CreateFile() "D:\Code-Java\hmdp\frontend\nginx-1.18.0/$nginx_root/logs/hmdp_error.log" failed (3: The system cannot find the path specified)
+2026/03/01 21:29:55 [notice] 5868#21200: signal process started
+2026/03/03 20:56:58 [notice] 16044#8396: signal process started
+2026/03/06 15:51:39 [notice] 26632#8268: signal process started
+2026/03/08 12:07:40 [alert] 20052#15508: select() failed (10055: An operation on a socket could not be performed because the system lacked sufficient buffer space or because a queue was full)
+2026/03/09 17:52:13 [notice] 6536#7556: signal process started
+2026/03/09 17:54:11 [notice] 17044#14332: signal process started
+2026/03/09 17:55:38 [notice] 14820#1360: signal process started
+2026/03/09 17:56:42 [notice] 16392#2124: signal process started
+2026/03/09 17:58:34 [notice] 6124#16564: signal process started
+2026/03/09 17:58:56 [notice] 6164#16920: signal process started
+2026/03/09 17:59:07 [notice] 5152#16796: signal process started

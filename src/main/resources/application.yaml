@@ -4,14 +4,14 @@ spring:
   application:
     name: hmdp
   datasource:
-    driver-class-name: com.mysql.jdbc.Driver
+    driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://127.0.0.1:3306/hmdp?useSSL=false&serverTimezone=UTC
     username: root
-    password: ???
+    password: '042555'
   redis:
-    host: 192.168.150.101
+    host: 127.0.0.1
     port: 6379
-    password: ???
+    password: '10071'
     lettuce:
       pool:
         max-active: 10
@@ -20,8 +20,28 @@ spring:
         time-between-eviction-runs: 10s
   jackson:
     default-property-inclusion: non_null # JSON处理时忽略非空字段
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    consumer:
+      group-id: seckill-order-consumer-group
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    listener:
+      missing-topics-fatal: false
 mybatis-plus:
   type-aliases-package: com.hmdp.entity # 别名扫描包
 logging:
   level:
     com.hmdp: debug
+
+# JWT：生产环境请用环境变量覆盖 secret（建议至少 32 字节随机串）
+hmdp:
+  jwt:
+    secret: Jasmine2WJL200204252025282110071
+    expire-minutes: 60
+  kafka:
+    seckill-topic: dev.order.seckill-create
