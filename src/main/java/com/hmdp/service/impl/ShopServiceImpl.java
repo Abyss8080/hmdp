@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
+import com.hmdp.mapper.ShopTypeMapper;
 import com.hmdp.service.IShopService;
+import com.hmdp.service.IShopTypeService;
 import com.hmdp.utils.CacheClient;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.SystemConstants;
@@ -161,5 +163,15 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             shop.setDistance(distanceMap.get(shop.getId().toString()).getValue());
         }
         return Result.ok(shops);
+    }
+
+    @Override
+    public List<Shop> findShopByShopName(String shopName) {
+        // 如果 shopName 为空，返回空列表 或 查询全部（按需改）
+        if (shopName == null || shopName.isBlank()) {
+            return List.of();
+            // 或者 return list(); 查询全部
+        }
+        return query().like("name", shopName).list();
     }
 }

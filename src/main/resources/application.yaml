@@ -61,3 +61,11 @@ hmdp:
     expire-minutes: 60
   kafka:
     seckill-topic: dev.order.seckill-create
+
+langchain4j:
+  dashscope:
+    model-name: qwen-plus
+    api-key: sk-aa554a8695fc4c9a8bc9423061d5435e
+amap:
+  mcp:
+    api-key: b185952499e6cdc61058893685b44b83
