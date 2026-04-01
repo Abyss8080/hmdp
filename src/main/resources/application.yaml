@@ -1,17 +1,20 @@
-server:
-  port: 8081
+# application.yml 核心配置
 spring:
+  profiles:
+    active: local  # 激活 local 环境，加载 application-local.yml
+
+
   application:
     name: hmdp
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://127.0.0.1:3306/hmdp?useSSL=false&serverTimezone=UTC
     username: root
-    password: '042555'
+    password: <your password>
   redis:
     host: 127.0.0.1
     port: 6379
-    password: '10071'
+    password: <your password>
     lettuce:
       pool:
         max-active: 10
@@ -57,7 +60,7 @@ logging:
 # JWT：生产环境请用环境变量覆盖 secret（建议至少 32 字节随机串）
 hmdp:
   jwt:
-    secret: Jasmine2WJL200204252025282110071
+    secret: <your key>
     expire-minutes: 60
   kafka:
     seckill-topic: dev.order.seckill-create
@@ -65,7 +68,7 @@ hmdp:
 langchain4j:
   dashscope:
     model-name: qwen-plus
-    api-key: sk-aa554a8695fc4c9a8bc9423061d5435e
+    api-key: <your key>
 amap:
   mcp:
-    api-key: b185952499e6cdc61058893685b44b83
+    api-key: <your key>
