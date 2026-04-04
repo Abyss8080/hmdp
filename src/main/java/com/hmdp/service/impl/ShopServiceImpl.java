@@ -1,17 +1,18 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
-import com.hmdp.mapper.ShopTypeMapper;
 import com.hmdp.service.IShopService;
-import com.hmdp.service.IShopTypeService;
-import com.hmdp.utils.CacheClient;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.SystemConstants;
+import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
 import org.springframework.data.geo.GeoResults;
@@ -19,10 +20,16 @@ import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -34,12 +41,16 @@ import java.util.concurrent.TimeUnit;
  * @since 2021-12-22
  */
 @Service
+@Slf4j
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
+    private static final ScheduledExecutorService DELAY_DELETE_EXECUTOR = Executors.newScheduledThreadPool(2);
+    private static final String SHOP_QUERY_BUSY_MSG = "缓存重建中，请稍后重试";
+
     @Resource
     private StringRedisTemplate stringRedisTemplate;
 
     @Resource
-    private CacheClient cacheClient;
+    private RedissonClient redissonClient;
 
     /**
      * 根据id查询商铺信息
@@ -61,44 +72,61 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
      */
     @Override
     public Result queryById(Long id) {
-        // 实现防止缓存穿透的
-//        Shop shop = cacheClient.queryWithPassThrough(
-//                RedisConstants.CACHE_SHOP_KEY,id,
-//                Shop.class,
-//                this::getById,
-//                RedisConstants.CACHE_SHOP_TTL,
-//                TimeUnit.MINUTES
-//        );
-
-        // 在缓存穿透的基础上实现逻辑过期防止缓存击穿的
-//        Shop shop = cacheClient.queryWithLogicExpire(
-//                RedisConstants.CACHE_SHOP_KEY,
-//                id,
-//                Shop.class,
-//                this::getById,
-//                RedisConstants.CACHE_SHOP_TTL,
-//                TimeUnit.MINUTES,
-//                RedisConstants.LOCK_SHOP_KEY,
-//                RedisConstants.LOCK_SHOP_TTL,
-//                TimeUnit.SECONDS
-//        );
-
-        // 在缓存穿透的基础上实现互斥锁防止缓存击穿的
-        Shop shop = cacheClient.queryWithMutex(
-                RedisConstants.CACHE_SHOP_KEY,
-                id,
-                Shop.class,
-                this::getById,
-                RedisConstants.CACHE_SHOP_TTL,
-                TimeUnit.MINUTES,
-                RedisConstants.LOCK_SHOP_KEY,
-                RedisConstants.LOCK_SHOP_TTL,
-                TimeUnit.SECONDS
-        );
-        if (shop == null) {
+        String key = RedisConstants.CACHE_SHOP_KEY + id;
+        String cacheJson = stringRedisTemplate.opsForValue().get(key);
+        if (StrUtil.isNotBlank(cacheJson)) {
+            return Result.ok(JSONUtil.toBean(cacheJson, Shop.class));
+        }
+        if (cacheJson != null) {
             return Result.fail("店铺不存在！");
         }
-        return Result.ok(shop);
+
+        RLock lock = redissonClient.getLock(RedisConstants.LOCK_SHOP_KEY + id);
+        boolean locked = false;
+        try {
+            locked = lock.tryLock();
+            if (locked) {
+                // 双检，避免重复回源
+                cacheJson = stringRedisTemplate.opsForValue().get(key);
+                if (StrUtil.isNotBlank(cacheJson)) {
+                    return Result.ok(JSONUtil.toBean(cacheJson, Shop.class));
+                }
+                if (cacheJson != null) {
+                    return Result.fail("店铺不存在！");
+                }
+
+                Shop dbShop = getById(id);
+                if (dbShop == null) {
+                    long nullTtlSeconds = RedisConstants.CACHE_NULL_TTL_SECONDS + new Random().nextInt(RedisConstants.CACHE_NULL_TTL_JITTER_SECONDS.intValue() + 1);
+                    stringRedisTemplate.opsForValue().set(key, "", nullTtlSeconds, TimeUnit.SECONDS);
+                    return Result.fail("店铺不存在！");
+                }
+
+                long ttlMinutes = RedisConstants.CACHE_SHOP_TTL + new Random().nextInt(RedisConstants.CACHE_SHOP_TTL_JITTER.intValue() + 1);
+                stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(dbShop), ttlMinutes, TimeUnit.MINUTES);
+                return Result.ok(dbShop);
+            }
+
+            long deadline = System.currentTimeMillis() + RedisConstants.SHOP_CACHE_RETRY_TIMEOUT_MILLIS;
+            while (System.currentTimeMillis() < deadline) {
+                Thread.sleep(RedisConstants.SHOP_CACHE_RETRY_SLEEP_MILLIS);
+                cacheJson = stringRedisTemplate.opsForValue().get(key);
+                if (StrUtil.isNotBlank(cacheJson)) {
+                    return Result.ok(JSONUtil.toBean(cacheJson, Shop.class));
+                }
+                if (cacheJson != null) {
+                    return Result.fail("店铺不存在！");
+                }
+            }
+            return Result.fail(SHOP_QUERY_BUSY_MSG);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Result.fail(SHOP_QUERY_BUSY_MSG);
+        } finally {
+            if (locked && lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
+        }
     }
 
     /**
@@ -114,9 +142,76 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         if (shop.getId() == null) {
             return Result.fail("店铺id为空！");
         }
-        updateById(shop);
-        stringRedisTemplate.delete(RedisConstants.CACHE_SHOP_KEY + shop.getId());
+
+        boolean updated = updateById(shop);
+        if (!updated) {
+            return Result.fail("店铺不存在或更新失败！");
+        }
+
+        Long shopId = shop.getId();
+        String cacheKey = RedisConstants.CACHE_SHOP_KEY + shopId;
+        LocalDateTime now = LocalDateTime.now();
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deleteCacheWithRetry(cacheKey);
+                    DELAY_DELETE_EXECUTOR.schedule(() -> delayedDelete(cacheKey, now), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
+                }
+            });
+        } else {
+            deleteCacheWithRetry(cacheKey);
+            DELAY_DELETE_EXECUTOR.schedule(() -> delayedDelete(cacheKey, now), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
+        }
         return Result.ok();
+    }
+
+    private void delayedDelete(String cacheKey, LocalDateTime updateTime) {
+        try {
+            String cacheJson = stringRedisTemplate.opsForValue().get(cacheKey);
+            if (cacheJson == null) {
+                return;
+            }
+            if (StrUtil.isBlank(cacheJson)) {
+                deleteCacheWithRetry(cacheKey);
+                return;
+            }
+            Shop cachedShop = JSONUtil.toBean(cacheJson, Shop.class);
+            LocalDateTime cachedUpdateTime = cachedShop.getUpdateTime();
+            if (cachedUpdateTime == null) {
+                deleteCacheWithRetry(cacheKey);
+                return;
+            }
+            long diffMillis = Math.abs(Duration.between(cachedUpdateTime, updateTime).toMillis());
+            if (diffMillis > RedisConstants.SHOP_UPDATE_TIME_WINDOW_MILLIS) {
+                deleteCacheWithRetry(cacheKey);
+            }
+        } catch (Exception e) {
+            log.error("延迟二删校验异常，cacheKey={}", cacheKey, e);
+            deleteCacheWithRetry(cacheKey);
+        }
+    }
+
+    private void deleteCacheWithRetry(String cacheKey) {
+        int maxRetry = 3;
+        for (int i = 1; i <= maxRetry; i++) {
+            try {
+                Boolean success = stringRedisTemplate.delete(cacheKey);
+                if (Boolean.TRUE.equals(success) || Boolean.FALSE.equals(success)) {
+                    return;
+                }
+            } catch (Exception e) {
+                log.warn("删除缓存失败，key={}, retry={}/{}", cacheKey, i, maxRetry, e);
+            }
+            try {
+                Thread.sleep(50L * i);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        log.error("删除缓存最终失败，key={}", cacheKey);
     }
 
     @Override
