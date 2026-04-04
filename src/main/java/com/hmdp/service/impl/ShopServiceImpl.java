@@ -45,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @Slf4j
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
-    private static final ScheduledExecutorService DELAY_DELETE_EXECUTOR = Executors.newScheduledThreadPool(RedisConstants.SHOP_DELAY_DELETE_EXECUTOR_SIZE);
+    private final ScheduledExecutorService delayDeleteExecutor = Executors.newScheduledThreadPool(RedisConstants.SHOP_DELAY_DELETE_EXECUTOR_SIZE);
     private static final String SHOP_QUERY_BUSY_MSG = "缓存重建中，请稍后重试";
 
     @Resource
@@ -173,7 +173,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     private void scheduleDelayedDelete(String cacheKey, LocalDateTime updateTime) {
-        DELAY_DELETE_EXECUTOR.schedule(() -> delayedDelete(cacheKey, updateTime), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
+        delayDeleteExecutor.schedule(() -> delayedDelete(cacheKey, updateTime), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     private void delayedDelete(String cacheKey, LocalDateTime updateTime) {
@@ -193,7 +193,8 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                 return;
             }
             long diffMillis = Math.abs(Duration.between(cachedUpdateTime, updateTime).toMillis());
-            if (diffMillis <= RedisConstants.SHOP_UPDATE_TIME_WINDOW_MILLIS) {
+            // 在窗口内视为并发读写入了新缓存，不做二删；超出窗口再删
+            if (diffMillis > RedisConstants.SHOP_UPDATE_TIME_WINDOW_MILLIS) {
                 deleteCacheWithRetry(cacheKey);
             }
         } catch (Exception e) {
@@ -208,13 +209,18 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             try {
                 Boolean success = stringRedisTemplate.delete(cacheKey);
                 if (success != null) {
+                    // true=删除成功，false=key不存在，均视作缓存已不存在
                     return;
                 }
             } catch (Exception e) {
                 log.warn("删除缓存失败，key={}, retry={}/{}", cacheKey, i, maxRetry, e);
             }
             try {
-                Thread.sleep(RedisConstants.SHOP_CACHE_DELETE_RETRY_BASE_SLEEP_MILLIS * i);
+                long sleepMillis = Math.multiplyExact(RedisConstants.SHOP_CACHE_DELETE_RETRY_BASE_SLEEP_MILLIS, (long) i);
+                Thread.sleep(sleepMillis);
+            } catch (ArithmeticException e) {
+                log.error("删除缓存重试退避时间计算溢出，key={}", cacheKey, e);
+                return;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
@@ -224,19 +230,23 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     private long baseTtlWithJitter(Long baseTtl, Long maxJitter) {
-        return baseTtl + ThreadLocalRandom.current().nextInt(maxJitter.intValue() + 1);
+        if (baseTtl == null || maxJitter == null || baseTtl < 0 || maxJitter < 0) {
+            throw new IllegalArgumentException("TTL and jitter must be non-negative");
+        }
+        long jitter = ThreadLocalRandom.current().nextLong(maxJitter + 1);
+        return Math.addExact(baseTtl, jitter);
     }
 
     @PreDestroy
     public void shutdownDelayDeleteExecutor() {
-        DELAY_DELETE_EXECUTOR.shutdown();
+        delayDeleteExecutor.shutdown();
         try {
-            if (!DELAY_DELETE_EXECUTOR.awaitTermination(RedisConstants.SHOP_DELAY_DELETE_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                DELAY_DELETE_EXECUTOR.shutdownNow();
+            if (!delayDeleteExecutor.awaitTermination(RedisConstants.SHOP_DELAY_DELETE_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                delayDeleteExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            DELAY_DELETE_EXECUTOR.shutdownNow();
+            delayDeleteExecutor.shutdownNow();
         }
     }
 
