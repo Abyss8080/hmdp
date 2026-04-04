@@ -24,6 +24,10 @@ public class RedisConstants {
     public static final Long SHOP_CACHE_RETRY_SLEEP_MILLIS = 100L;
     public static final Long SHOP_DELAY_DELETE_MILLIS = 1000L;
     public static final Long SHOP_UPDATE_TIME_WINDOW_MILLIS = 1500L;
+    public static final Integer SHOP_DELAY_DELETE_EXECUTOR_SIZE = 2;
+    public static final Integer SHOP_CACHE_DELETE_MAX_RETRY = 3;
+    public static final Long SHOP_CACHE_DELETE_RETRY_BASE_SLEEP_MILLIS = 50L;
+    public static final Long SHOP_DELAY_DELETE_SHUTDOWN_TIMEOUT_SECONDS = 5L;
 
     public static final String SECKILL_STOCK_KEY = "seckill:stock:";
     public static final String SECKILL_ORDER_KEY = "seckill:order:";

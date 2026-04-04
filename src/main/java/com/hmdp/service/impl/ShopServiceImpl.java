@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.annotation.PreDestroy;
 import javax.annotation.Resource;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -44,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @Slf4j
 public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IShopService {
-    private static final ScheduledExecutorService DELAY_DELETE_EXECUTOR = Executors.newScheduledThreadPool(2);
+    private static final ScheduledExecutorService DELAY_DELETE_EXECUTOR = Executors.newScheduledThreadPool(RedisConstants.SHOP_DELAY_DELETE_EXECUTOR_SIZE);
     private static final String SHOP_QUERY_BUSY_MSG = "缓存重建中，请稍后重试";
 
     @Resource
@@ -98,13 +99,13 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
                 Shop dbShop = getById(id);
                 if (dbShop == null) {
-                    long nullTtlSeconds = RedisConstants.CACHE_NULL_TTL_SECONDS + ThreadLocalRandom.current().nextInt(RedisConstants.CACHE_NULL_TTL_JITTER_SECONDS.intValue() + 1);
-                    stringRedisTemplate.opsForValue().set(key, "", nullTtlSeconds, TimeUnit.SECONDS);
+                    long nullTtlWithJitterSeconds = baseTtlWithJitter(RedisConstants.CACHE_NULL_TTL_SECONDS, RedisConstants.CACHE_NULL_TTL_JITTER_SECONDS);
+                    stringRedisTemplate.opsForValue().set(key, "", nullTtlWithJitterSeconds, TimeUnit.SECONDS);
                     return Result.fail("店铺不存在！");
                 }
 
-                long ttlMinutes = RedisConstants.CACHE_SHOP_TTL + ThreadLocalRandom.current().nextInt(RedisConstants.CACHE_SHOP_TTL_JITTER.intValue() + 1);
-                stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(dbShop), ttlMinutes, TimeUnit.MINUTES);
+                long shopTtlWithJitterMinutes = baseTtlWithJitter(RedisConstants.CACHE_SHOP_TTL, RedisConstants.CACHE_SHOP_TTL_JITTER);
+                stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(dbShop), shopTtlWithJitterMinutes, TimeUnit.MINUTES);
                 return Result.ok(dbShop);
             }
 
@@ -153,19 +154,26 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         String cacheKey = RedisConstants.CACHE_SHOP_KEY + shopId;
         LocalDateTime now = LocalDateTime.now();
 
+        Runnable postCommitTask = () -> {
+            deleteCacheWithRetry(cacheKey);
+            scheduleDelayedDelete(cacheKey, now);
+        };
+
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    deleteCacheWithRetry(cacheKey);
-                    DELAY_DELETE_EXECUTOR.schedule(() -> delayedDelete(cacheKey, now), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
+                    postCommitTask.run();
                 }
             });
         } else {
-            deleteCacheWithRetry(cacheKey);
-            DELAY_DELETE_EXECUTOR.schedule(() -> delayedDelete(cacheKey, now), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
+            postCommitTask.run();
         }
         return Result.ok();
+    }
+
+    private void scheduleDelayedDelete(String cacheKey, LocalDateTime updateTime) {
+        DELAY_DELETE_EXECUTOR.schedule(() -> delayedDelete(cacheKey, updateTime), RedisConstants.SHOP_DELAY_DELETE_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     private void delayedDelete(String cacheKey, LocalDateTime updateTime) {
@@ -185,7 +193,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                 return;
             }
             long diffMillis = Math.abs(Duration.between(cachedUpdateTime, updateTime).toMillis());
-            if (diffMillis > RedisConstants.SHOP_UPDATE_TIME_WINDOW_MILLIS) {
+            if (diffMillis <= RedisConstants.SHOP_UPDATE_TIME_WINDOW_MILLIS) {
                 deleteCacheWithRetry(cacheKey);
             }
         } catch (Exception e) {
@@ -195,24 +203,41 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     private void deleteCacheWithRetry(String cacheKey) {
-        int maxRetry = 3;
+        int maxRetry = RedisConstants.SHOP_CACHE_DELETE_MAX_RETRY;
         for (int i = 1; i <= maxRetry; i++) {
             try {
                 Boolean success = stringRedisTemplate.delete(cacheKey);
-                if (Boolean.TRUE.equals(success) || Boolean.FALSE.equals(success)) {
+                if (success != null) {
                     return;
                 }
             } catch (Exception e) {
                 log.warn("删除缓存失败，key={}, retry={}/{}", cacheKey, i, maxRetry, e);
             }
             try {
-                Thread.sleep(50L * i);
+                Thread.sleep(RedisConstants.SHOP_CACHE_DELETE_RETRY_BASE_SLEEP_MILLIS * i);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
         }
         log.error("删除缓存最终失败，key={}", cacheKey);
+    }
+
+    private long baseTtlWithJitter(Long baseTtl, Long maxJitter) {
+        return baseTtl + ThreadLocalRandom.current().nextInt(maxJitter.intValue() + 1);
+    }
+
+    @PreDestroy
+    public void shutdownDelayDeleteExecutor() {
+        DELAY_DELETE_EXECUTOR.shutdown();
+        try {
+            if (!DELAY_DELETE_EXECUTOR.awaitTermination(RedisConstants.SHOP_DELAY_DELETE_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                DELAY_DELETE_EXECUTOR.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            DELAY_DELETE_EXECUTOR.shutdownNow();
+        }
     }
 
     @Override
