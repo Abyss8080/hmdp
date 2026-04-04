@@ -9,8 +9,22 @@ public class RedisConstants {
 
     public static final Long CACHE_NULL_TTL = 2L;
 
+    // 缓存商铺的ttl，30mins
     public static final Long CACHE_SHOP_TTL = 30L;
+    // 缓存商铺的key前缀
     public static final String CACHE_SHOP_KEY = "cache:shop:";
+    // 缓存商铺空值的ttl，1min
+    public static final Long CACHE_SHOP_NULL_TTL = 1L;
+    // 商铺ttl的分散阈值【30+ （0~3）】mins
+    public static final Long CACHE_SHOP_JITTER_MAX_MINUTES = 3L;
+    // 循环重试查询商铺缓存信息的阈值时间，1000ms
+    public static final Long CACHE_SHOP_RETRY_TIMEOUT_MS = 1000L;
+    // 循环重试时，每次的休眠时间，100ms
+    public static final Long CACHE_SHOP_RETRY_SLEEP_MS = 100L;
+    // 延迟双删时，第二次删除缓存的延迟时间，1000ms
+    public static final Long CACHE_SHOP_DELAY_DELETE_MS = 1000L;
+    // 延迟双删检测到缓存存在，检测是否是最新缓存的窗口时间，1500ms
+    public static final Long CACHE_SHOP_FRESH_WINDOW_MS = 1500L;
 
     public static final String CACHE_SHOPTYPE_KEY = "cache:shoptype";
     public static final Long CACHE_SHOPTYPE_TTL = 120L;

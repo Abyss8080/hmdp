@@ -32,13 +32,13 @@ public class ShopController {
      * @param id 商铺id
      * @return 商铺详情数据
      */
-    @FlowControl(
-            key = "flowcontrol:shop:",
-            window = 1,
-            limit = 5,
-            message = "查询过于频繁，请稍后再试",
-            type = FlowControl.LimitType.IP
-    )
+//    @FlowControl(
+//            key = "flowcontrol:shop:",
+//            window = 1,
+//            limit = 5,
+//            message = "查询过于频繁，请稍后再试",
+//            type = FlowControl.LimitType.IP
+//    )
     @GetMapping("/{id}")
     public Result queryShopById(@PathVariable("id") Long id) {
         //return Result.ok(shopService.getById(id));

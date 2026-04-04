@@ -1,0 +1,6 @@
+timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect
+1775309236952,56,HTTP请求,200,,写命令-和并发读一起测试 2-1,text,true,,187,699,1,101,http://127.0.0.1:8080/api/shop,55,0,1
+1775309338362,80,HTTP请求,200,,写命令-和并发读一起测试 2-1,text,true,,187,699,1,101,http://127.0.0.1:8080/api/shop,80,0,6
+1775309522423,77,HTTP请求,200,,写命令-和并发读一起测试 2-1,text,true,,187,699,1,11,http://127.0.0.1:8080/api/shop,76,0,1
+1775309618410,31,HTTP请求,200,,写命令-和并发读一起测试 2-1,text,true,,187,699,1,1,http://127.0.0.1:8080/api/shop,31,0,2
+1775309653354,20,HTTP请求,200,,写命令-和并发读一起测试 2-1,text,true,,187,699,1,1,http://127.0.0.1:8080/api/shop,19,0,1

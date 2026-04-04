@@ -5,12 +5,15 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
@@ -21,8 +24,11 @@ public class CacheClient {
     private static final ExecutorService CACHE_REBUILD_EXECUTOR = Executors.newFixedThreadPool(10);
 
     private final StringRedisTemplate stringRedisTemplate;
-    public CacheClient(StringRedisTemplate stringRedisTemplate) {
+    private final RedissonClient redissonClient;
+
+    public CacheClient(StringRedisTemplate stringRedisTemplate, RedissonClient redissonClient) {
         this.stringRedisTemplate = stringRedisTemplate;
+        this.redissonClient = redissonClient;
     }
 
     /**
@@ -33,121 +39,103 @@ public class CacheClient {
     }
 
     /**
-     * 将任意java对象序列化为json并以string类型存储在指定key下，并且可以设置逻辑过期时间，用于缓存击穿问题
+     * Redisson watchdog mutex + bounded retry strategy for shop cache rebuild.
      */
-    public void setWithLogicExpired(String key, Object value,Long time, TimeUnit timeUnit){
-        RedisData redisData = new RedisData();
-        redisData.setData(value);
-        redisData.setExpireTime(LocalDateTime.now().plusSeconds(timeUnit.toSeconds(time)));
-        stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(redisData));
-    }
-
-    /**
-     * 根据指定的key+id查询缓存，并反序列化为指定类型，利用缓存空值的方式解决缓存穿透问题
-     */
-    public <R,ID> R queryWithPassThrough(String keyPrefix, ID id, Class<R> type, Function<ID,R> dbFailBack ,Long time, TimeUnit timeUnit) {
-        String rJson = stringRedisTemplate.opsForValue().get(keyPrefix + id);
+    public <R, ID> R queryWithRedissonMutex(
+            String keyPrefix,
+            ID id,
+            Class<R> type,
+            Function<ID, R> dbFailBack,
+            Long time,
+            TimeUnit timeUnit,
+            String lockKeyPrefix,
+            long lockWaitTimeoutMs,
+            long retryTimeoutMs,
+            long retrySleepMs,
+            long nullTtl,
+            TimeUnit nullTtlUnit,
+            long maxJitterMinutes
+    ) {
+        String key = keyPrefix + id;
+        String rJson = stringRedisTemplate.opsForValue().get(key);
         if (StrUtil.isNotBlank(rJson)) {
-            // isNotBlank在非空字符串为true，其余(空字符串/null)为false
+            // 非空字符串
             return JSONUtil.toBean(rJson, type);
-        } else if (rJson != null && rJson.isEmpty()) {
+        }
+        if (rJson != null && rJson.isEmpty()) {
+            // “”空字符串，空值缓存防止缓存穿透
             return null;
         }
 
-        R dbR = dbFailBack.apply(id);
-        if (dbR == null) {
-            stringRedisTemplate.opsForValue().set(keyPrefix + id, "", RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
-            return null;
-        }
-        this.set(keyPrefix + id, dbR, time, timeUnit);
-        return dbR;
-    }
-
-    /**
-     * 根据指定的key+id查询缓存，并反序列化为指定类型，利用逻辑过期的方式解决缓存击穿问题
-     */
-    public <R,ID> R queryWithLogicExpire(String keyPrefix, ID id, Class<R> type,Function<ID,R> dbFailBack, Long time, TimeUnit timeUnit,String lockKeyPrefix,Long lockTime, TimeUnit lockTimeUnit) {
-        String rJson = stringRedisTemplate.opsForValue().get(keyPrefix + id);
-        if (StrUtil.isNotBlank(rJson)) {
-            // isNotBlank在非空字符串为true，其余(空字符串/null)为false
-            return JSONUtil.toBean(rJson, type);
-        } else if (rJson != null && rJson.isEmpty()) {
-            return null;
-        }
-        // 缓存命中
-        RedisData redisData = JSONUtil.toBean(rJson, RedisData.class);
-        R r = JSONUtil.toBean((JSONObject) redisData.getData(),type);
-        LocalDateTime expireTime = redisData.getExpireTime();
-        if (expireTime.isAfter(LocalDateTime.now())) {
-            // 逻辑未过期
-            return r;
-        }
-        // 逻辑过期
-        boolean flag = tryLock(lockKeyPrefix+id,lockTime,lockTimeUnit);
-        if (flag) {
-            // 获取锁成功,新建独立线程重建缓存
-            CACHE_REBUILD_EXECUTOR.submit(() -> {
-                try {
-                    //重建缓存=查数据库+写入
-                    R dbR = dbFailBack.apply(id);
-                    this.setWithLogicExpired(keyPrefix+id,dbR,time,timeUnit);
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                } finally {
-                    //释放互斥锁
-                    unlock(lockKeyPrefix + id);
-                }
-            });
-        }
-        // 返回过期数据
-        return r;
-    }
-
-    /**
-     * 防止缓存击穿的根据id查询——互斥锁
-     */
-    public <R,ID> R queryWithMutex(String keyPrefix, ID id, Class<R> type,Function<ID,R> dbFailBack,Long time, TimeUnit timeUnit,String lockKeyPrefix,Long lockTime, TimeUnit lockTimeUnit) {
-        String rJson = stringRedisTemplate.opsForValue().get(keyPrefix + id);
-        if (StrUtil.isNotBlank(rJson)) {
-            // isNotBlank在非空字符串为true，其余(空字符串/null)为false
-            return JSONUtil.toBean(rJson, type);
-        } else if (rJson != null && rJson.isEmpty()) {
-            return null;
-        }
-        R r = null;
+        // rJson为null的情况，缓存不存在-->重建缓存
+        RLock lock = redissonClient.getLock(lockKeyPrefix + id);
+        boolean locked = false;
         try {
-            boolean flag = tryLock(lockKeyPrefix + id,lockTime,lockTimeUnit);
-            if (!flag) {
-                // 休眠，休眠结束再次查询
-                Thread.sleep(50);
-                return queryWithMutex(keyPrefix,id,type,dbFailBack,time,timeUnit,lockKeyPrefix,lockTime,lockTimeUnit);
+            locked = lock.tryLock(lockWaitTimeoutMs, TimeUnit.MILLISECONDS);
+            if (locked) {
+                try {
+                    // 双检缓存是否仍然空
+                    String cacheAfterLock = stringRedisTemplate.opsForValue().get(key);
+                    if (StrUtil.isNotBlank(cacheAfterLock)) {
+                        return JSONUtil.toBean(cacheAfterLock, type);
+                    }
+                    if (cacheAfterLock != null && cacheAfterLock.isEmpty()) {
+                        return null;
+                    }
+
+                    // 获得锁，且当前缓存仍未null
+                    R dbR = dbFailBack.apply(id);
+                    if (dbR == null) {
+                        // 查询对象在数据库也不存在，缓存穿透-->缓存空对象""
+                        stringRedisTemplate.opsForValue().set(key, "", nullTtl, nullTtlUnit);
+                        return null;
+                    }
+                    // 得到数据库的查询对象，重建缓存
+                    long baseSeconds = timeUnit.toSeconds(time);
+                    long jitterSeconds = ThreadLocalRandom.current().nextLong(maxJitterMinutes * 60 + 1);
+                    stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(dbR), baseSeconds + jitterSeconds, TimeUnit.SECONDS);
+                    return dbR;
+                } finally {
+                    if (lock.isHeldByCurrentThread()) {
+                        lock.unlock();
+                    }
+                }
             }
-            // 获取锁成功
-            r = dbFailBack.apply(id);
-            Thread.sleep(200);
-            if (r == null) {
-                stringRedisTemplate.opsForValue().set(keyPrefix + id, "", RedisConstants.CACHE_NULL_TTL, TimeUnit.MINUTES);
-                return null;
+
+            // 没有得到锁
+            long deadline = System.currentTimeMillis() + retryTimeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(retrySleepMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ShopCacheException("商铺查询中断，请稍后重试");
+                }
+                String retryJson = null;
+                try {
+                    retryJson = stringRedisTemplate.opsForValue().get(key);
+                } catch (Exception e) {
+                    log.warn("重试读取Redis异常，shopId:{}", id, e);
+                    continue; // Redis异常时跳过本次重试，而非中断
+                }
+                if (StrUtil.isNotBlank(retryJson)) {
+                    return JSONUtil.toBean(retryJson, type);
+                }
+                if (retryJson != null && retryJson.isEmpty()) {
+                    return null;
+                }
             }
-            stringRedisTemplate.opsForValue().set(keyPrefix + id, JSONUtil.toJsonStr(r), time, timeUnit);
+            // 阈值时间内，没有得到新的商铺信息缓存，返回失败错误
+            throw new ShopCacheException("商铺加载中，请稍后！");
         } catch (InterruptedException e) {
-            throw new RuntimeException(e);
+            Thread.currentThread().interrupt();
+            throw new ShopCacheException("商铺查询中断，请稍后！");
         } finally {
-            // 释放互斥锁
-            unlock(lockKeyPrefix + id);
+            // 释放锁（仅当前线程持有锁时释放）
+            if (locked && lock.isHeldByCurrentThread()) {
+                lock.unlock();
+                log.info("释放分布式锁，merchantId:{}", id);
+            }
         }
-        return r;
-    }
-
-    /**
-     * 互斥锁的实现
-     */
-    private boolean tryLock(String key,Long lockTTL,TimeUnit timeUnit) {
-        Boolean flag = stringRedisTemplate.opsForValue().setIfAbsent(key, "1", lockTTL, timeUnit);
-        return BooleanUtil.isTrue(flag);
-    }
-
-    private void unlock(String key) {
-        stringRedisTemplate.delete(key);
     }
 }
