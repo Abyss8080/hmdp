@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -97,12 +98,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
                 Shop dbShop = getById(id);
                 if (dbShop == null) {
-                    long nullTtlSeconds = RedisConstants.CACHE_NULL_TTL_SECONDS + new Random().nextInt(RedisConstants.CACHE_NULL_TTL_JITTER_SECONDS.intValue() + 1);
+                    long nullTtlSeconds = RedisConstants.CACHE_NULL_TTL_SECONDS + ThreadLocalRandom.current().nextInt(RedisConstants.CACHE_NULL_TTL_JITTER_SECONDS.intValue() + 1);
                     stringRedisTemplate.opsForValue().set(key, "", nullTtlSeconds, TimeUnit.SECONDS);
                     return Result.fail("店铺不存在！");
                 }
 
-                long ttlMinutes = RedisConstants.CACHE_SHOP_TTL + new Random().nextInt(RedisConstants.CACHE_SHOP_TTL_JITTER.intValue() + 1);
+                long ttlMinutes = RedisConstants.CACHE_SHOP_TTL + ThreadLocalRandom.current().nextInt(RedisConstants.CACHE_SHOP_TTL_JITTER.intValue() + 1);
                 stringRedisTemplate.opsForValue().set(key, JSONUtil.toJsonStr(dbShop), ttlMinutes, TimeUnit.MINUTES);
                 return Result.ok(dbShop);
             }
