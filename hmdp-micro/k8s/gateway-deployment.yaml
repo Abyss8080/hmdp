@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hmdp-gateway
+  labels:
+    app: hmdp-gateway
+spec:
+  type: NodePort
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: 30080
+  selector:
+    app: hmdp-gateway
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hmdp-gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: hmdp-gateway
+  template:
+    metadata:
+      labels:
+        app: hmdp-gateway
+    spec:
+      containers:
+        - name: gateway
+          image: hmdp-gateway:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: NACOS_SERVER_ADDR
+              value: nacos-server:8848
+            - name: HMDP_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: hmdp-secrets
+                  key: jwt-secret

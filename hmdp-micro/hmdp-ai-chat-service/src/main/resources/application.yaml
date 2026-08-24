@@ -1,0 +1,27 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: hmdp-ai-chat-service
+  redis:
+    host: ${REDIS_HOST:127.0.0.1}
+    port: 6379
+    password: ${REDIS_PASSWORD:}
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+
+langchain4j:
+  dashscope:
+    model-name: ${DASHSCOPE_MODEL:qwen-plus}
+    api-key: ${DASHSCOPE_API_KEY:}
+
+amap:
+  mcp:
+    api-key: ${AMAP_API_KEY:}
+
+logging:
+  level:
+    com.hmdp.aichat: debug

@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hmdp-ai-chat-service
+  labels:
+    app: hmdp-ai-chat-service
+spec:
+  ports:
+    - port: 8083
+      targetPort: 8083
+  selector:
+    app: hmdp-ai-chat-service
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hmdp-ai-chat-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hmdp-ai-chat-service
+  template:
+    metadata:
+      labels:
+        app: hmdp-ai-chat-service
+    spec:
+      containers:
+        - name: ai-chat-service
+          image: hmdp-ai-chat-service:latest
+          ports:
+            - containerPort: 8083
+          env:
+            - name: NACOS_SERVER_ADDR
+              value: nacos-server:8848
+            - name: REDIS_HOST
+              value: redis-service
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hmdp-secrets
+                  key: redis-password
+            - name: DASHSCOPE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hmdp-secrets
+                  key: dashscope-api-key
+            - name: AMAP_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hmdp-secrets
+                  key: amap-api-key

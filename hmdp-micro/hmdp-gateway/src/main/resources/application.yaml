@@ -1,0 +1,28 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: hmdp-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+    gateway:
+      routes:
+        - id: user-service
+          uri: lb://hmdp-user-service
+          predicates:
+            - Path=/api/user/**, /oauth2/**
+        - id: feedback-service
+          uri: lb://hmdp-feedback-service
+          predicates:
+            - Path=/api/feedback/**
+        - id: ai-chat-service
+          uri: lb://hmdp-ai-chat-service
+          predicates:
+            - Path=/api/chat/**
+
+hmdp:
+  jwt:
+    secret: ${HMDP_JWT_SECRET:abcdefghijklmnopqrstuvwxyz123456}
